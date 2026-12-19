@@ -1,0 +1,309 @@
+"""Domain models, multi-ecosystem version parsing, range matching, and exact risk arithmetic."""
+from __future__ import annotations
+
+import functools
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+ECOSYSTEMS: tuple[str, ...] = ("plain", "wren", "heron", "crane")
+ECOSYSTEM_SET: frozenset[str] = frozenset(ECOSYSTEMS)
+LONGEST_VERSION = 64
+
+# Strict ASCII regexes using \A...\Z (never $, which matches before a trailing \n in Python).
+_N = r"(?:0|[1-9][0-9]{0,8})"
+_NUM_RE = re.compile(rf"\A{_N}\Z", re.ASCII)
+_PLAIN_RE = re.compile(rf"\A({_N})\.({_N})\.({_N})\Z", re.ASCII)
+_WREN_RE = re.compile(
+    rf"\A({_N})\.({_N})\.({_N})"
+    r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\Z",
+    re.ASCII,
+)
+_HERON_RE = re.compile(
+    rf"\A(?:({_N})!)?({_N}(?:\.{_N}){{0,4}})(?:(a|b|rc)({_N})|\.(post|dev)({_N}))?\Z",
+    re.ASCII,
+)
+_HERON_RANK: dict[str | None, int] = {
+    "dev": 0,
+    "a": 1,
+    "b": 2,
+    "rc": 3,
+    None: 4,
+    "post": 5,
+}
+_CRANE_RE = re.compile(
+    rf"\A(?:({_N}):)?([0-9][0-9A-Za-z.+~]*)(?:-([0-9A-Za-z.+~]+))?\Z",
+    re.ASCII,
+)
+_CRANE_TEN_DIGITS_RE = re.compile(r"[0-9]{10}", re.ASCII)
+_CRANE_RUNS_RE = re.compile(r"([^0-9]*)([0-9]*)", re.ASCII)
+_CRANE_END = ((0,), 0)
+_CRANE_CHAR_WEIGHT: dict[str, int] = {"~": -1, ".": 300, "+": 301}
+
+PACKAGE_RE = re.compile(r"\A[a-z0-9][a-z0-9-]{0,63}\Z", re.ASCII)
+ID_RE = re.compile(r"\A[A-Za-z0-9_.:-]{1,64}\Z", re.ASCII)
+LIMIT_RE = re.compile(r"\A[1-9][0-9]{0,2}\Z", re.ASCII)
+
+
+def is_strict_int(value: Any) -> bool:
+    """Return True iff value is an exact Python int (rejects bool, float, str, None)."""
+    return type(value) is int
+
+
+def _parse_plain(text: str) -> tuple[int, int, int]:
+    m = _PLAIN_RE.match(text)
+    if m is None:
+        raise ValueError(f"invalid plain version: {text!r}")
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+
+def _parse_wren(text: str) -> tuple[Any, ...]:
+    m = _WREN_RE.match(text)
+    if m is None:
+        raise ValueError(f"invalid wren version: {text!r}")
+    core = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    pre = m.group(4)
+    if pre is None:
+        return (core, 1, ())
+    ids: list[tuple[int, Any]] = []
+    for ident in pre.split("."):
+        if ident.isdigit():
+            if _NUM_RE.match(ident) is None:
+                raise ValueError(f"invalid numeric pre-release in wren version: {text!r}")
+            # Spec stage 2: numeric identifier is newer than alphanumeric identifier.
+            ids.append((1, int(ident)))
+        else:
+            ids.append((0, ident))
+    return (core, 0, tuple(ids))
+
+
+def _parse_heron(text: str) -> tuple[Any, ...]:
+    m = _HERON_RE.match(text)
+    if m is None:
+        raise ValueError(f"invalid heron version: {text!r}")
+    epoch, release, pre, pre_n, other, other_n = m.groups()
+    nums = [int(n) for n in release.split(".")]
+    while nums and nums[-1] == 0:
+        nums.pop()
+    kind, suffix_n = (pre, pre_n) if pre is not None else (other, other_n)
+    return (int(epoch or 0), tuple(nums), _HERON_RANK[kind], int(suffix_n or 0))
+
+
+def _crane_part(part: str) -> tuple[Any, ...]:
+    runs = [
+        (
+            tuple(_CRANE_CHAR_WEIGHT.get(c, ord(c)) for c in letters) + (0,),
+            int(digits or 0),
+        )
+        for letters, digits in _CRANE_RUNS_RE.findall(part)
+        if letters or digits
+    ]
+    return (*runs, _CRANE_END)
+
+
+def _parse_crane(text: str) -> tuple[Any, ...]:
+    m = _CRANE_RE.match(text)
+    if m is None or _CRANE_TEN_DIGITS_RE.search(text) is not None:
+        raise ValueError(f"invalid crane version: {text!r}")
+    epoch, upstream, revision = m.groups()
+    return (int(epoch or 0), _crane_part(upstream), _crane_part(revision or "0"))
+
+
+_PARSERS = {
+    "plain": _parse_plain,
+    "wren": _parse_wren,
+    "heron": _parse_heron,
+    "crane": _parse_crane,
+}
+
+
+@functools.lru_cache(maxsize=65536)
+def parse_version(ecosystem: str, text: str) -> tuple[Any, ...]:
+    """Parse a version in `ecosystem` into a canonical totally-ordered tuple, or raise ValueError."""
+    if (
+        ecosystem not in _PARSERS
+        or not isinstance(text, str)
+        or not (1 <= len(text) <= LONGEST_VERSION)
+        or not text.isascii()
+    ):
+        raise ValueError(f"invalid {ecosystem!r} version: {text!r}")
+    return _PARSERS[ecosystem](text)
+
+
+def is_valid_ecosystem(value: Any) -> bool:
+    return isinstance(value, str) and value in ECOSYSTEM_SET
+
+
+def is_valid_version(ecosystem: str, value: Any) -> bool:
+    if not isinstance(ecosystem, str) or not isinstance(value, str):
+        return False
+    try:
+        parse_version(ecosystem, value)
+        return True
+    except ValueError:
+        return False
+
+
+def is_valid_package(value: Any) -> bool:
+    return isinstance(value, str) and PACKAGE_RE.match(value) is not None
+
+
+def is_valid_id(value: Any) -> bool:
+    return isinstance(value, str) and ID_RE.match(value) is not None
+
+
+def plan_slot_cost(upgrades: list[dict[str, str]]) -> int:
+    """Exact Stage 2 slot cost: plain upgrades cost 1 each; non-plain share per (eco, pkg, canonical_ver)."""
+    grouped = {
+        (u["ecosystem"], u["package"], parse_version(u["ecosystem"], u["version"]))
+        for u in upgrades
+        if u["ecosystem"] != "plain"
+    }
+    return len(grouped) + sum(1 for u in upgrades if u["ecosystem"] == "plain")
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedRange:
+    introduced: tuple[Any, ...] | None
+    fixed: tuple[Any, ...] | None
+
+
+def parse_range_dict(ecosystem: str, raw: dict[str, str | None]) -> ParsedRange:
+    intro = (
+        parse_version(ecosystem, raw["introduced"])
+        if raw["introduced"] is not None
+        else None
+    )
+    fix = parse_version(ecosystem, raw["fixed"]) if raw["fixed"] is not None else None
+    return ParsedRange(introduced=intro, fixed=fix)
+
+
+def version_in_ranges(
+    v_key: tuple[Any, ...],
+    ranges: tuple[ParsedRange, ...],
+) -> bool:
+    for r in ranges:
+        if (r.introduced is None or v_key >= r.introduced) and (
+            r.fixed is None or v_key < r.fixed
+        ):
+            return True
+    return False
+
+
+def compute_fix_by(opened_day: int, severity: int) -> int:
+    """Compute immutable fix-by day from severity band (spec §9)."""
+    if severity >= 90:
+        return opened_day + 7
+    if severity >= 70:
+        return opened_day + 30
+    if severity >= 40:
+        return opened_day + 90
+    return opened_day + 180
+
+
+def compute_weight(
+    criticality: int,
+    severity: int,
+    exploited_day: int | None,
+    fix_by: int,
+    day: int,
+) -> int:
+    """Exact integer exposure weight on `day` (spec §11)."""
+    exp_mult = 10 if (exploited_day is not None and exploited_day <= day) else 1
+    od_mult = 5 if day > fix_by else 1
+    return criticality * severity * exp_mult * od_mult
+
+
+def windows_bitmask(windows: list[int]) -> int:
+    mask = 0
+    for w in windows:
+        mask |= 1 << w
+    return mask
+
+
+@dataclass(frozen=True, slots=True)
+class CallerIdentity:
+    caller_id: str
+    role: str
+    team_id: str | None = None
+
+
+@dataclass(slots=True)
+class Team:
+    team_id: str
+
+
+@dataclass(slots=True)
+class Deployment:
+    deployment_id: str
+    team_id: str
+    criticality: int
+    windows: list[int]
+    wmask: int
+    packages: dict[tuple[str, str], str] = field(default_factory=dict)
+    last_scan_day: int | None = None
+
+    def to_api_dict(self) -> dict[str, Any]:
+        return {
+            "deployment_id": self.deployment_id,
+            "team_id": self.team_id,
+            "criticality": self.criticality,
+            "windows": list(self.windows),
+            "packages": [
+                {
+                    "ecosystem": eco,
+                    "package": pkg,
+                    "version": self.packages[(eco, pkg)],
+                }
+                for eco, pkg in sorted(self.packages)
+            ],
+            "last_scan_day": self.last_scan_day,
+        }
+
+
+@dataclass(slots=True)
+class Advisory:
+    advisory_id: str
+    ecosystem: str
+    package: str
+    ranges: list[dict[str, str | None]]
+    parsed_ranges: tuple[ParsedRange, ...]
+    severity: int
+    likelihood: int
+    published_day: int
+    exploited_day: int | None = None
+
+    def to_api_dict(self) -> dict[str, Any]:
+        return {
+            "advisory_id": self.advisory_id,
+            "ecosystem": self.ecosystem,
+            "package": self.package,
+            "ranges": [
+                {"introduced": r["introduced"], "fixed": r["fixed"]}
+                for r in self.ranges
+            ],
+            "severity": self.severity,
+            "likelihood": self.likelihood,
+            "published_day": self.published_day,
+            "exploited_day": self.exploited_day,
+        }
+
+
+@dataclass(slots=True)
+class Exposure:
+    deployment_id: str
+    advisory_id: str
+    ecosystem: str
+    package: str
+    version: str
+    opened_day: int
+    fix_by: int
+
+
+@dataclass(frozen=True, slots=True)
+class IdempotencyRecord:
+    path: str
+    req_canonical: str
+    status: int
+    resp_body: Any

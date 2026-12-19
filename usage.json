@@ -1,0 +1,24 @@
+{
+  "workspace": "<workspace>",
+  "sessions": 12,
+  "models": {
+    "gpt-6.2-astra": {
+      "input": 676264,
+      "cache_write": 0,
+      "cache_read": 10030459,
+      "output": 67132,
+      "first": "2026-12-15T22:18:47.717Z",
+      "last": "2026-12-16T03:33:53.247Z",
+      "sessions": 7
+    },
+    "gpt-6.2-sol": {
+      "input": 2591351,
+      "cache_write": 0,
+      "cache_read": 80264046,
+      "output": 169132,
+      "first": "2026-12-16T09:02:57.280Z",
+      "last": "2026-12-18T09:07:50.240Z",
+      "sessions": 5
+    }
+  }
+}
