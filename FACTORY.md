@@ -18,6 +18,8 @@ A handoff names its task, scoped artifact, exact revision, evidence, open issue 
 
 ## Verified checkpoints
 
+This public repository is a snapshot export. The stage SHAs below identify factory-internal revisions recorded in [`room.json`](room.json); they are not commits in this public repository's Git history.
+
 Final state (18 December 2026): the Delivery Manager's final report is out and the board shows **Done 9 / History 75** at the final report. The fresh post-close `room.json` export (15,953 messages) is included in this repository unchanged per the official submission rules, together with the reconciled `usage.json`.
 
 | Stage | Exact tested revision | Archived evidence | Status |

@@ -1,6 +1,8 @@
 # Dark Factory · Exposure
 
-Exposure helps operations teams understand software risk across deployments and prioritize maintenance under limited capacity. Five Band seats plan, review, implement, test and decide whether each stage is ready to deliver.
+Exposure is an operations dashboard for tracking software dependency and advisory exposures across deployments and prioritizing maintenance under limited capacity. Five Band seats plan, review, implement, test and decide whether each stage is ready to deliver.
+
+[Demo video](https://youtu.be/db30PjijHbA) · [Event page](https://starfieldlabs.ai/ai-hackathons/dark-factory-hackathon)
 
 **Verified final state (18 December 2026):** The Delivery Manager's final report is out; the board shows **Done 9 / History 75**. Stages 1–4 are accepted at these exact full revisions:
 
@@ -15,6 +17,8 @@ Same-revision host and isolated checks are on record, and the Stage 4 reports at
 
 ## Contents
 
+This public repository is a snapshot export. The stage SHAs above identify factory-internal revisions recorded in [`room.json`](room.json); they are not commits in this public repository's Git history.
+
 Public tree:
 
 - `FACTORY.md`: five-seat workflow, check evidence, interruption, recovery and costs.
@@ -28,4 +32,4 @@ Public tree:
 
 Read FACTORY and the five mandates. Trace each review and change through the room handoffs and exact Git SHAs. Build each stage independently following its own RUN.md and Dockerfile; stage-1 builds and serves in a clean container. Keep the stage history intact rather than rebasing, amending or squashing it.
 
-Team: Angeline Z Studio. Submission deadline: **2026-12-21 17:00 UTC**. Final state: final report out, board Done 9 / History 75 at the final report.
+Team: Angeline Z Studio. Submission deadline: **2026-12-22 17:00 UTC**. Final state: final report out, board Done 9 / History 75 at the final report.
